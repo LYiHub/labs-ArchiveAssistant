@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -13,11 +14,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.android.awaitFrame
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -614,6 +623,9 @@ private fun ArchiveMemorialContent(
   showBackButton: Boolean = false,
   onBack: (() -> Unit)? = null,
 ) {
+  if (onBack != null) {
+    BackHandler(onBack = onBack)
+  }
   MemorialBriefingPane(
     pendingCount = pendingCount,
     briefingItems = state.items,
@@ -658,46 +670,32 @@ private fun SinglePaneLayout(
   onOpenMemorialDemo: () -> Unit,
 ) {
   val state = stateStore.state
-
-  when (state.selectedPane) {
-    AppPane.TOPICS ->
+  val pane = state.selectedPane
+  val homeVisible =
+    pane == AppPane.TOPICS || pane == AppPane.MANAGE || pane == AppPane.CLASSIFICATION_REVIEW
+  val memorialVisible = pane == AppPane.MEMORIAL
+  val settingsVisible = pane == AppPane.SETTINGS
+  val detailVisible =
+    pane == AppPane.DETAIL || pane == AppPane.ARTICLE_READER || pane == AppPane.CARD_DETAIL
+  Box(modifier = Modifier.fillMaxSize()) {
+    SnapshotBackedHome(visible = homeVisible) {
       ArchiveHomeContent(
         stateStore = stateStore,
         state = state,
         onOpenMemorialBriefing = onOpenMemorialBriefing,
+        modifier = Modifier.fillMaxSize(),
       )
-
-    AppPane.MANAGE,
-    AppPane.CLASSIFICATION_REVIEW ->
-      ArchiveHomeContent(
-        stateStore = stateStore,
-        state = state,
-        onOpenMemorialBriefing = onOpenMemorialBriefing,
-      )
-
-    AppPane.MEMORIAL ->
+    }
+    if (memorialVisible) {
       ArchiveMemorialContent(
         state = state,
         onOpenMemorialDemo = onOpenMemorialDemo,
         onBack = stateStore::closePanes,
         showBackButton = true,
+        modifier = Modifier.fillMaxSize().zIndex(1f),
       )
-
-    AppPane.DETAIL ->
-      SelectedTopicDetailContent(
-        stateStore = stateStore,
-        state = state,
-        onBack = stateStore::closePanes,
-        showBackButton = true,
-      ) {
-        ArchiveHomeContent(
-          stateStore = stateStore,
-          state = state,
-          onOpenMemorialBriefing = onOpenMemorialBriefing,
-        )
-      }
-
-    AppPane.SETTINGS ->
+    }
+    if (settingsVisible) {
       SettingsPane(
         aiSettings = state.aiSettings,
         onAiSettingsChanged = onAiSettingsChanged,
@@ -715,34 +713,16 @@ private fun SinglePaneLayout(
         benchmarkResult = state.benchmarkResult,
         isBenchmarkRunning = state.isBenchmarkRunning,
       )
-
-    AppPane.ARTICLE_READER ->
+    }
+    if (detailVisible) {
       SelectedTopicDetailContent(
         stateStore = stateStore,
         state = state,
-        onBack = stateStore::closeCardModal,
+        onBack =
+          if (pane == AppPane.DETAIL) stateStore::closePanes else stateStore::closeCardModal,
         showBackButton = true,
-      ) {
-        ArchiveHomeContent(
-          stateStore = stateStore,
-          state = state,
-          onOpenMemorialBriefing = onOpenMemorialBriefing,
-        )
-      }
-
-    AppPane.CARD_DETAIL ->
-      SelectedTopicDetailContent(
-        stateStore = stateStore,
-        state = state,
-        onBack = stateStore::closeCardModal,
-        showBackButton = true,
-      ) {
-        ArchiveHomeContent(
-          stateStore = stateStore,
-          state = state,
-          onOpenMemorialBriefing = onOpenMemorialBriefing,
-        )
-      }
+      ) {}
+    }
   }
 }
 
@@ -839,5 +819,56 @@ private fun WideWorkspaceLayout(
       onCloseTopicNameDialog = stateStore::closeTopicNameDialog,
       onCloseDeleteConfirmDialog = stateStore::closeDeleteConfirmDialog,
     )
+  }
+}
+
+@Composable
+private fun SnapshotBackedHome(
+  visible: Boolean,
+  content: @Composable () -> Unit,
+) {
+  val graphicsLayer = rememberGraphicsLayer()
+  var hasSnapshot by remember { mutableStateOf(false) }
+  var liveHome by remember { mutableStateOf(true) }
+  var coverWithSnapshot by remember { mutableStateOf(false) }
+
+  LaunchedEffect(visible) {
+    if (visible) {
+      if (hasSnapshot) {
+        coverWithSnapshot = true
+        liveHome = false
+        awaitFrame()
+        liveHome = true
+        awaitFrame()
+        coverWithSnapshot = false
+      } else {
+        liveHome = true
+        coverWithSnapshot = false
+      }
+    } else {
+      liveHome = false
+      coverWithSnapshot = false
+    }
+  }
+
+  Box(modifier = Modifier.fillMaxSize()) {
+    if (visible && liveHome) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize().drawWithContent {
+            graphicsLayer.record { this@drawWithContent.drawContent() }
+            drawLayer(graphicsLayer)
+          },
+      ) {
+        content()
+      }
+      SideEffect { hasSnapshot = true }
+    }
+    if (coverWithSnapshot && hasSnapshot) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize().zIndex(1f).drawWithContent { drawLayer(graphicsLayer) },
+      )
+    }
   }
 }

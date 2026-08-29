@@ -158,6 +158,8 @@ fun DetailPane(
         items.filter { item -> articleTags(item).any { tag -> tag in activeTags } }
       }
     }
+  var cardsReady by remember(topic.id) { mutableStateOf(false) }
+  LaunchedEffect(topic.id) { cardsReady = true }
 
   PaneContainer(modifier = modifier.testTag("detail-pane")) {
     Box(modifier = Modifier.fillMaxSize().weight(1f)) {
@@ -179,7 +181,7 @@ fun DetailPane(
           item {
             EmptyMemorialShelf(modifier = Modifier.fillMaxWidth())
           }
-        } else {
+        } else if (cardsReady) {
           item {
             if (filteredItems.isEmpty()) {
               EmptyFilteredShelf(modifier = Modifier.fillMaxWidth())

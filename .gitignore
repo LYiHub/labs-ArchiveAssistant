@@ -20,6 +20,8 @@ captures/
 # Agent workspace artifacts
 .omo/
 .sisyphus/
+tmp-fluency/
+dist/
 
 # Kotlin
 .kotlin/

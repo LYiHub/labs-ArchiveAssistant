@@ -1,27 +1,21 @@
 package com.lyihub.archiveassistant.ui.screens
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,15 +26,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,17 +44,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -89,9 +78,6 @@ private val HomePaper = ImperialIvory
 private val ZhongshuWorkLight = Color(0xFF55DDEB)
 private val MenxiaWorkLight = ZhongshuWorkLight
 private const val HomePulseCycleMillis = 1800
-private const val HomePulseCyclesPerTarget = 1
-private const val HomePulseShineMillis = 900
-private const val HomePulseShakePauseMillis = 720L
 private const val HomeWorkTextMinMillis = 420L
 private const val HomeWorkTextMaxMillis = 1860L
 
@@ -162,24 +148,21 @@ fun HomePane(
   modifier: Modifier = Modifier,
 ) {
   val pendingCount = TOTAL_PENDING_MEMORIALS
-  val folders = dashboardFolders(recentTopics, itemsByTopic, searchQuery)
+  val folders =
+    remember(recentTopics, itemsByTopic, searchQuery) {
+      dashboardFolders(recentTopics, itemsByTopic, searchQuery)
+    }
   var isManagingMinistries by remember { mutableStateOf(false) }
+  val onToggleManage = remember { { isManagingMinistries = !isManagingMinistries } }
 
   Box(modifier = modifier.testTag("home-pane").fillMaxSize()) {
-    Box(
-      modifier =
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null)
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      contentPadding = PaddingValues(start = 24.dp, top = 56.dp, end = 24.dp, bottom = 36.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+      overscrollEffect = null,
     ) {
-      HomeContentColumn(
-        modifier =
-          Modifier.padding(
-              start = 24.dp,
-              top = 56.dp,
-              end = 24.dp,
-              bottom = 36.dp,
-            )
-            .fillMaxWidth()
-      ) {
+      item(key = "home-mosaic") {
         HomeMosaic(
           appTitle = title,
           pendingCount = pendingCount,
@@ -196,7 +179,7 @@ fun HomePane(
           onRenameTopic = onRenameTopic,
           onDeleteTopic = onDeleteTopic,
           isManagingMinistries = isManagingMinistries,
-          onToggleManage = { isManagingMinistries = !isManagingMinistries },
+          onToggleManage = onToggleManage,
         )
       }
     }
@@ -204,19 +187,7 @@ fun HomePane(
 }
 
 @Composable
-private fun HomeContentColumn(
-  modifier: Modifier = Modifier,
-  content: @Composable ColumnScope.() -> Unit,
-) {
-  Column(
-    modifier = modifier,
-    verticalArrangement = Arrangement.spacedBy(14.dp),
-    content = content,
-  )
-}
-
-@Composable
-private fun ColumnScope.HomeMosaic(
+private fun HomeMosaic(
   appTitle: String,
   pendingCount: Int,
   folders: List<DashboardFolder>,
@@ -250,6 +221,10 @@ private fun ColumnScope.HomeMosaic(
     pulseTarget = null
     pulseText = ""
   }
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
   HomeHeaderRow(
     appTitle = appTitle,
     onTitlePulseRequested = { pulseRunId += 1 },
@@ -266,6 +241,7 @@ private fun ColumnScope.HomeMosaic(
     smartSummarizationMessage = smartSummarizationMessage,
     pulseTarget = pulseTarget,
     pulseText = pulseText,
+    onWorkflowPulseRequested = { pulseRunId += 1 },
     modifier = Modifier.fillMaxWidth(),
   )
   MinistryStampStack(
@@ -279,6 +255,7 @@ private fun ColumnScope.HomeMosaic(
     onToggleManage = onToggleManage,
     modifier = Modifier.fillMaxWidth(),
   )
+  }
 }
 
 @Composable
@@ -304,9 +281,13 @@ private fun TitleCell(
   modifier: Modifier = Modifier,
 ) {
   Box(modifier = modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-    IconButton(
-      onClick = onOpenSettings,
-      modifier = Modifier.align(Alignment.TopEnd).testTag("settings-trigger"),
+    Box(
+      modifier =
+        Modifier.align(Alignment.TopEnd)
+          .size(48.dp)
+          .homeClickable(onClick = onOpenSettings)
+          .testTag("settings-trigger"),
+      contentAlignment = Alignment.Center,
     ) {
       Icon(
         imageVector = Icons.Default.Settings,
@@ -324,7 +305,7 @@ private fun TitleCell(
         color = Color.Black,
         fontWeight = FontWeight.Normal,
         maxLines = 1,
-        modifier = Modifier.clickable(onClick = onTitlePulseRequested),
+        modifier = Modifier.homeClickable(onClick = onTitlePulseRequested),
       )
       Text(
         text = "拾取资料、整理主题、批阅奏折",
@@ -367,74 +348,36 @@ private fun HomeFeatureCell(
       animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
       label = "homeFeatureWorkProgress",
     )
-  val cardMotion = remember { Animatable(0f) }
-  LaunchedEffect(pulseActive) {
-    if (pulseActive) {
-      while (pulseActive) {
-        cardMotion.snapTo(0f)
-        cardMotion.animateTo(
-          targetValue = 1f,
-          animationSpec = tween(durationMillis = HomePulseShineMillis, easing = LinearEasing),
-        )
-        delay(HomePulseShakePauseMillis)
-      }
-    } else {
-      cardMotion.snapTo(0f)
-    }
-  }
-  val motionPhase = cardMotion.value
-  val shakeDegrees =
-    when {
-      motionPhase < 0.25f -> 3f * (motionPhase / 0.25f)
-      motionPhase < 0.5f -> 3f + (-6f) * ((motionPhase - 0.25f) / 0.25f)
-      motionPhase < 0.75f -> -3f + 4f * ((motionPhase - 0.5f) / 0.25f)
-      motionPhase < 1f -> 1f - 1f * ((motionPhase - 0.75f) / 0.25f)
-      else -> 0f
-    }
-  val shakeOffsetX =
-    when {
-      motionPhase < 0.25f -> 4f * (motionPhase / 0.25f)
-      motionPhase < 0.5f -> 4f + (-7f) * ((motionPhase - 0.25f) / 0.25f)
-      motionPhase < 0.75f -> -3f + 5f * ((motionPhase - 0.5f) / 0.25f)
-      motionPhase < 1f -> 2f - 2f * ((motionPhase - 0.75f) / 0.25f)
-      else -> 0f
-    }
+  val showWorkUi = pulseActive || workProgress > 0.01f
+  val density = LocalDensity.current
+  val workShiftPx = with(density) { 36.dp.toPx() } * workProgress
+  val workNudgePx = with(density) { 8.dp.toPx() } * workProgress
   Box(
     modifier =
-      modifier.fillMaxSize().clickable(enabled = enabled, onClick = onClick).testTag(testTag)
+      modifier
+        .fillMaxSize()
+        .then(if (enabled) Modifier.homeClickable(onClick = onClick) else Modifier)
+        .testTag(testTag)
   ) {
-    TilePulseWave(
-      active = pulseActive,
-      color = tileVisual.borderColor,
-      modifier = Modifier.matchParentSize(),
-    )
     CutoutCell(
-      modifier =
-        Modifier.matchParentSize().graphicsLayer {
-          rotationZ = shakeDegrees
-          translationX = shakeOffsetX
-        },
+      modifier = Modifier.matchParentSize(),
       contentColor = contentColor,
       tileVisual = tileVisual,
     ) {
-      BoxWithConstraints(modifier = Modifier.matchParentSize()) {
-        val activeOrnamentSize = ornamentSize * 0.5f
-        val activeOrnamentOffsetY = -(maxHeight / 2f) + activeOrnamentSize / 2f + 2.dp
-        val activeOrnamentOffsetX =
-          if (ornamentAlignment == Alignment.CenterStart) 8.dp else (-8).dp
-        val ornamentX = lerpDp(ornamentOffsetX, activeOrnamentOffsetX, workProgress)
-        val ornamentY = lerpDp(ornamentOffsetY, activeOrnamentOffsetY, workProgress)
-        val animatedOrnamentSize = lerpDp(ornamentSize, activeOrnamentSize, workProgress)
-        val textOffsetY = -(maxHeight * 0.28f) * workProgress
-        val statusOffsetY = 8.dp * (1f - workProgress) + 8.dp
+      Box(modifier = Modifier.matchParentSize()) {
         HomeOrnament(
           imageRes = ornamentRes,
           modifier =
             Modifier.align(ornamentAlignment)
-              .offset(x = ornamentX, y = ornamentY)
-              .size(animatedOrnamentSize)
+              .offset(x = ornamentOffsetX, y = ornamentOffsetY)
+              .size(ornamentSize)
               .graphicsLayer {
-                scaleX = if (mirrorOrnament) -1f else 1f
+                val scale = 1f - 0.5f * workProgress
+                scaleX = (if (mirrorOrnament) -1f else 1f) * scale
+                scaleY = scale
+                translationY = -workShiftPx
+                translationX =
+                  if (ornamentAlignment == Alignment.CenterStart) workNudgePx else -workNudgePx
                 transformOrigin =
                   if (ornamentAlignment == Alignment.CenterStart) {
                     TransformOrigin(0f, 0f)
@@ -457,7 +400,7 @@ private fun HomeFeatureCell(
         Column(
           modifier =
             Modifier.align(textAlignment)
-              .offset(y = textOffsetY)
+              .graphicsLayer { translationY = -workShiftPx * 1.15f }
               .padding(if (large) 18.dp else 12.dp)
         ) {
           Text(
@@ -485,15 +428,14 @@ private fun HomeFeatureCell(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        if (workLightColor != null) {
+        if (showWorkUi && workLightColor != null) {
           WorkStatusLine(
             active = pulseActive,
             progress = workProgress,
             text = workText.ifBlank { "loading..." },
             color = workLightColor,
             contentColor = contentColor,
-            modifier =
-              Modifier.align(Alignment.BottomCenter).offset(x = (-6).dp, y = statusOffsetY),
+            modifier = Modifier.align(Alignment.BottomCenter).offset(x = (-6).dp, y = 8.dp),
           )
         }
       }
@@ -525,29 +467,15 @@ private fun WorkStatusLine(
       haloSize = 26.dp,
       dotSize = 6.dp,
     )
-    AnimatedContent(
-      targetState = text,
-      transitionSpec = {
-        (slideInVertically(animationSpec = tween(180)) { height -> height } +
-            fadeIn(animationSpec = tween(180)))
-          .togetherWith(
-            slideOutVertically(animationSpec = tween(150)) { height -> -height } +
-              fadeOut(animationSpec = tween(150))
-          )
-          .using(SizeTransform(clip = true))
-      },
-      label = "homeWorkStatusText",
-    ) { activeText ->
-      Text(
-        text = activeText,
-        style = MaterialTheme.typography.bodySmall.copy(fontFamily = ImperialDisplayFont),
-        color = contentColor.copy(alpha = 0.92f),
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.widthIn(max = 128.dp),
-      )
-    }
+    Text(
+      text = text,
+      style = MaterialTheme.typography.bodySmall.copy(fontFamily = ImperialDisplayFont),
+      color = contentColor.copy(alpha = 0.92f),
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.widthIn(max = 128.dp),
+    )
   }
 }
 
@@ -606,7 +534,6 @@ private fun WorkBreathingLight(
     Box(
       modifier =
         Modifier.size(dotSize)
-          .shadow(9.dp + 9.dp * intensity, RoundedCornerShape(999.dp), clip = false)
           .background(color.copy(alpha = 0.36f + intensity * 0.64f), RoundedCornerShape(999.dp))
           .border(
             0.8.dp,
@@ -615,84 +542,6 @@ private fun WorkBreathingLight(
           )
     )
   }
-}
-
-@Composable
-private fun TilePulseWave(
-  active: Boolean,
-  color: Color,
-  modifier: Modifier = Modifier,
-) {
-  val progress = remember { Animatable(0f) }
-  LaunchedEffect(active) {
-    if (active) {
-      progress.snapTo(0f)
-      while (active) {
-        progress.animateTo(
-          targetValue = progress.value + HomePulseCyclesPerTarget.toFloat(),
-          animationSpec =
-            tween(
-              durationMillis = HomePulseCycleMillis * HomePulseCyclesPerTarget,
-              easing = LinearEasing,
-            ),
-        )
-      }
-    } else {
-      progress.snapTo(0f)
-    }
-  }
-  if (!active && progress.value <= 0f) return
-  Box(
-    modifier =
-      modifier.drawBehind {
-        val baseStroke = (size.minDimension * 0.052f).coerceIn(4.4f, 8.0f)
-        val baseNotch = ArchiveCutCornerNotchDp.dp.toPx().coerceAtMost(size.minDimension * 0.28f)
-        val cycleProgress = progress.value % 1f
-        listOf(0f, 0.48f).forEachIndexed { index, delay ->
-          val phase = (cycleProgress - delay + 1f) % 1f
-          val inset = size.minDimension * 0.28f * phase
-          val alpha = (1f - phase).coerceIn(0f, 1f) * if (index == 0) 0.62f else 0.5f
-          drawPath(
-            path = cutoutPulsePath(size, inset, baseNotch),
-            color = color.copy(alpha = alpha),
-            style = Stroke(width = baseStroke * (1f - phase * 0.22f)),
-          )
-        }
-      }
-  )
-}
-
-private fun cutoutPulsePath(
-  size: Size,
-  outset: Float,
-  baseNotch: Float,
-): Path {
-  val left = -outset
-  val top = -outset
-  val right = size.width + outset
-  val bottom = size.height + outset
-  val notch = (baseNotch + outset * 0.32f).coerceAtMost(size.minDimension * 0.3f)
-  return Path().apply {
-    moveTo(left + notch, top)
-    lineTo(right - notch, top)
-    quadraticTo(right - notch, top + notch, right, top + notch)
-    lineTo(right, bottom - notch)
-    quadraticTo(
-      right - notch,
-      bottom - notch,
-      right - notch,
-      bottom,
-    )
-    lineTo(left + notch, bottom)
-    quadraticTo(left + notch, bottom - notch, left, bottom - notch)
-    lineTo(left, top + notch)
-    quadraticTo(left + notch, top + notch, left + notch, top)
-    close()
-  }
-}
-
-private fun lerpDp(start: Dp, stop: Dp, fraction: Float): Dp {
-  return start + (stop - start) * fraction.coerceIn(0f, 1f)
 }
 
 @Composable
@@ -706,6 +555,7 @@ private fun PalaceDashboardBlock(
   smartSummarizationMessage: String?,
   pulseTarget: HomePulseTarget?,
   pulseText: String,
+  onWorkflowPulseRequested: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   BoxWithConstraints(modifier = modifier) {
@@ -733,9 +583,9 @@ private fun PalaceDashboardBlock(
             ornamentRes = R.drawable.home_ornament_zhongshu,
             tileVisual = ZhongshuTileVisual,
             modifier = Modifier.weight(1f),
-            onClick = {},
+            onClick = onWorkflowPulseRequested,
             testTag = "workflow-zhongshu-cell",
-            enabled = false,
+            enabled = true,
             ornamentSize = 96.dp,
             ornamentOffsetX = 18.dp,
             ornamentTint = Color.White,
@@ -750,9 +600,9 @@ private fun PalaceDashboardBlock(
             ornamentRes = R.drawable.home_ornament_menxia,
             tileVisual = MenxiaTileVisual,
             modifier = Modifier.weight(1f),
-            onClick = {},
+            onClick = onWorkflowPulseRequested,
             testTag = "workflow-menxia-cell",
-            enabled = false,
+            enabled = true,
             ornamentSize = 88.dp,
             ornamentOffsetX = (-10).dp,
             ornamentAlignment = Alignment.CenterStart,
@@ -867,7 +717,7 @@ private fun SearchCell(
                   Modifier.align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(34.dp)
-                    .clickable { onSearchQueryChanged("") }
+                    .homeClickable { onSearchQueryChanged("") }
                     .testTag("home-search-clear-button"),
                 contentAlignment = Alignment.Center,
               ) {
@@ -910,7 +760,7 @@ private fun MemorialCell(
     modifier =
       modifier
         .fillMaxSize()
-        .clickable(enabled = onClick != null) { onClick?.invoke() }
+        .homeClickable(enabled = onClick != null) { onClick?.invoke() }
         .testTag("memorial-entry-card"),
     contentColor = Color.White,
     tileVisual = MemorialTileVisual,
@@ -954,7 +804,8 @@ private fun MinistryStampStack(
   Column(
     modifier =
       modifier
-        .shadow(14.dp, RoundedCornerShape(8.dp), clip = false)
+        .graphicsLayer()
+        .shadow(8.dp, RoundedCornerShape(8.dp), clip = false)
         .testTag("ministry-stamp-stack"),
     verticalArrangement = Arrangement.spacedBy(0.dp),
   ) {
@@ -1035,7 +886,7 @@ private fun MinistryHeaderAction(
       Modifier.padding(start = 6.dp)
         .background(Color.White.copy(alpha = 0.52f), RoundedCornerShape(4.dp))
         .border(0.7.dp, Color.Black.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
-        .clickable(onClick = onClick)
+        .homeClickable(onClick = onClick)
         .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {
@@ -1128,7 +979,7 @@ private fun MinistryFoldCard(
   MinistryFoldSurface(
     modifier =
       modifier
-        .clickable(enabled = enabled && !isManagingMinistries) {
+        .homeClickable(enabled = enabled && !isManagingMinistries) {
           folder.topic?.let { onTopicSelected(it.id) }
         }
         .testTag("topic-card-${folder.id}"),
@@ -1242,7 +1093,7 @@ private fun MinistryInlineAction(
     modifier =
       Modifier.background(Color.White.copy(alpha = 0.58f), RoundedCornerShape(4.dp))
         .border(0.7.dp, Color.Black.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
-        .clickable(onClick = onClick)
+        .homeClickable(onClick = onClick)
         .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {
@@ -1264,7 +1115,9 @@ private fun MinistryFoldSurface(
   showEndFold: Boolean = false,
   content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
-  Box(modifier = modifier.clip(shape).background(Color.White, shape)) {
+  Box(
+    modifier = modifier.graphicsLayer().clip(shape).background(Color.White, shape)
+  ) {
     Image(
       painter = painterResource(id = R.drawable.home_search_tile),
       contentDescription = null,
@@ -1378,7 +1231,8 @@ private fun CutoutCell(
   Box(
     modifier =
       modifier
-        .shadow(8.dp, ArchiveCutCornerShape, clip = false)
+        .graphicsLayer()
+        .shadow(6.dp, RoundedCornerShape(8.dp), clip = false)
         .clip(ArchiveCutCornerShape)
         .background(HomePaper, ArchiveCutCornerShape)
         .border(1.2.dp, tileVisual.borderColor.copy(alpha = 0.86f), ArchiveCutCornerShape)
@@ -1399,6 +1253,19 @@ private class BoxScopeWithContentColor(
   private val boxScope: androidx.compose.foundation.layout.BoxScope,
   val contentColor: Color,
 ) : androidx.compose.foundation.layout.BoxScope by boxScope
+
+@Composable
+private fun Modifier.homeClickable(
+  enabled: Boolean = true,
+  onClick: () -> Unit,
+): Modifier {
+  return clickable(
+    enabled = enabled,
+    indication = null,
+    interactionSource = remember { MutableInteractionSource() },
+    onClick = onClick,
+  )
+}
 
 private fun dashboardFolders(
   topics: List<Topic>,
