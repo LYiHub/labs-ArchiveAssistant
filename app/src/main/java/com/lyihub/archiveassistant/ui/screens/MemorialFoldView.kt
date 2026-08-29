@@ -4,6 +4,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
@@ -19,6 +20,7 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.LinearInterpolator
@@ -50,14 +52,29 @@ private data class SizeF(
   val height: Float,
 )
 
+private data class PageCacheKey(
+  val pageIndex: Int,
+  val coverSequenceIndex: Int,
+  val width: Int,
+  val height: Int,
+  val dossierIndex: Int,
+  val pageType: MemorialPageType,
+  val bodySegmentIndex: Int,
+  val bodyText: String?,
+  val coverSequenceOffset: Int,
+  val readerMode: MemorialReaderMode,
+)
+
 internal class MemorialFoldView(context: Context) : View(context) {
   private val displayDensity = resources.displayMetrics.density
   private val scaledDensity = displayDensity * resources.configuration.fontScale
   private val camera = Camera()
   private val matrix = Matrix()
   private val articleRect = RectF()
+  private val pageCacheRect = RectF()
   private val config = ViewConfiguration.get(context)
   private val touchSlop = config.scaledTouchSlop
+  private val minFlingVelocity = config.scaledMinimumFlingVelocity.toFloat()
 
   private val assets = MemorialAssets(context)
   private val paints = MemorialPaints(displayDensity, scaledDensity, assets)
@@ -80,6 +97,10 @@ internal class MemorialFoldView(context: Context) : View(context) {
   private var lastTouchX = 0f
   private var downTouchX = 0f
   private var downTouchY = 0f
+  private var readingDragStartScrollX = 0f
+  private var velocityTracker: VelocityTracker? = null
+  private val pageBitmaps = HashMap<PageCacheKey, Bitmap>()
+  private val pageCacheBlitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
   private var coverGestureStartAvgX = 0f
   private var coverGestureStartAvgY = 0f
   private var coverGestureLastAvgX = 0f
@@ -205,6 +226,7 @@ internal class MemorialFoldView(context: Context) : View(context) {
   fun setCoverSequenceOffset(offset: Int) {
     if (coverSequenceOffset == offset) return
     coverSequenceOffset = offset
+    clearPageCaches()
     invalidate()
   }
 
@@ -276,6 +298,7 @@ internal class MemorialFoldView(context: Context) : View(context) {
       coverPreviewStampTargetStrength = 0f
       hideSummary(animated = false)
     }
+    clearPageCaches()
     invalidate()
   }
 
@@ -306,7 +329,9 @@ internal class MemorialFoldView(context: Context) : View(context) {
     stampAnimator = null
     completedAnimator?.cancel()
     completedAnimator = null
+    recycleVelocityTracker()
     removeCallbacks(showSummaryRunnable)
+    post { clearPageCaches() }
     super.onDetachedFromWindow()
   }
 
@@ -392,9 +417,12 @@ internal class MemorialFoldView(context: Context) : View(context) {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         parent?.requestDisallowInterceptTouchEvent(true)
+        cancelReadingSnap()
+        obtainVelocityTracker().addMovement(event)
         lastTouchX = event.x
         downTouchX = event.x
         downTouchY = event.y
+        readingDragStartScrollX = foldScrollX
         toolbarPressedStamp =
           if (readerMode == MemorialReaderMode.ReviewStack) {
             toolbarHitTest(event.x, event.y)
@@ -415,6 +443,7 @@ internal class MemorialFoldView(context: Context) : View(context) {
       }
 
       MotionEvent.ACTION_MOVE -> {
+        velocityTracker?.addMovement(event)
         val dx = lastTouchX - event.x
         if (!isDragging && abs(dx) > touchSlop) {
           isDragging = true
@@ -429,6 +458,7 @@ internal class MemorialFoldView(context: Context) : View(context) {
 
       MotionEvent.ACTION_UP,
       MotionEvent.ACTION_CANCEL -> {
+        velocityTracker?.addMovement(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) {
           val pressedStamp = toolbarPressedStamp
           val releasedStamp =
@@ -459,6 +489,7 @@ internal class MemorialFoldView(context: Context) : View(context) {
         isDragging = false
         toolbarPressedStamp = null
         clearPressedToolbarButton()
+        recycleVelocityTracker()
         parent?.requestDisallowInterceptTouchEvent(false)
         return true
       }
@@ -496,17 +527,32 @@ internal class MemorialFoldView(context: Context) : View(context) {
 
   private fun isReaderInteractionLocked(): Boolean {
     return transitionAnimator != null ||
-      scrollReturnAnimator != null ||
       stampAnimator != null ||
       coverSwipeAnimator != null ||
       currentStamp != null ||
       coverFinalStamp != null
   }
 
+  private fun obtainVelocityTracker(): VelocityTracker {
+    return (velocityTracker ?: VelocityTracker.obtain()).also { velocityTracker = it }
+  }
+
+  private fun recycleVelocityTracker() {
+    velocityTracker?.recycle()
+    velocityTracker = null
+  }
+
+  private fun readingPointerVelocityX(): Float {
+    val tracker = velocityTracker ?: return 0f
+    tracker.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
+    return tracker.xVelocity
+  }
+
   private fun resetReaderTouchState() {
     isDragging = false
     toolbarPressedStamp = null
     clearPressedToolbarButton()
+    recycleVelocityTracker()
     parent?.requestDisallowInterceptTouchEvent(false)
   }
 
@@ -1720,6 +1766,7 @@ internal class MemorialFoldView(context: Context) : View(context) {
       } else {
         foldScrollX.coerceIn(0f, maxScrollX)
       }
+    clearPageCaches()
   }
 
   private fun paginateDossierBody(dossier: PendingMemorialDossier): List<String> {
@@ -1986,15 +2033,12 @@ internal class MemorialFoldView(context: Context) : View(context) {
     transform: FoldTransform,
   ) {
     articleRect.set(left, article.top, left + article.width, article.top + article.height)
-    canvas.drawRect(articleRect, paints.article)
-    if (article.page.type == MemorialPageType.Cover) {
-      drawCoverBackground(canvas, articleRect, coverSequenceIndex)
+    val cachedPage = obtainPageBitmap(article, coverSequenceIndex)
+    if (cachedPage != null) {
+      canvas.drawBitmap(cachedPage, left, article.top, pageCacheBlitPaint)
     } else {
-      drawPaperBackground(canvas, articleRect, rotated = false)
+      drawArticleStatic(canvas, article, articleRect, coverSequenceIndex)
     }
-    drawPaperAging(canvas, articleRect)
-    drawArticleSurface(canvas, articleRect)
-    drawPageContent(canvas, article, articleRect, coverSequenceIndex)
     if (article.page.type == MemorialPageType.Cover && coverSequenceIndex == coverStackIndex) {
       drawAttachedCoverStamp(canvas, articleRect)
     }
@@ -2018,6 +2062,68 @@ internal class MemorialFoldView(context: Context) : View(context) {
       canvas.drawRect(articleRect, paints.shade)
       paints.shade.alpha = 255
     }
+  }
+
+  private fun drawArticleStatic(
+    canvas: Canvas,
+    article: ArticleLayout,
+    rect: RectF,
+    coverSequenceIndex: Int,
+  ) {
+    paints.article.color = AndroidColor.WHITE
+    canvas.drawRect(rect, paints.article)
+    if (article.page.type == MemorialPageType.Cover) {
+      drawCoverBackground(canvas, rect, coverSequenceIndex)
+    } else {
+      drawPaperBackground(canvas, rect, rotated = false)
+    }
+    drawPaperAging(canvas, rect)
+    drawArticleSurface(canvas, rect)
+    drawPageContent(canvas, article, rect, coverSequenceIndex)
+  }
+
+  private fun pageCacheKey(article: ArticleLayout, coverSequenceIndex: Int): PageCacheKey {
+    return PageCacheKey(
+      pageIndex = article.pageIndex,
+      coverSequenceIndex = coverSequenceIndex,
+      width = article.width.roundToInt().coerceAtLeast(1),
+      height = article.height.roundToInt().coerceAtLeast(1),
+      dossierIndex = article.page.dossierIndex,
+      pageType = article.page.type,
+      bodySegmentIndex = article.page.bodySegmentIndex,
+      bodyText = article.page.bodyText,
+      coverSequenceOffset = coverSequenceOffset,
+      readerMode = readerMode,
+    )
+  }
+
+  private fun obtainPageBitmap(article: ArticleLayout, coverSequenceIndex: Int): Bitmap? {
+    val key = pageCacheKey(article, coverSequenceIndex)
+    pageBitmaps[key]?.let { cached ->
+      if (!cached.isRecycled) return cached
+    }
+    val width = key.width
+    val height = key.height
+    if (width <= 1 || height <= 1) return null
+    return try {
+      val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+      val cacheCanvas = Canvas(bitmap)
+      pageCacheRect.set(0f, 0f, width.toFloat(), height.toFloat())
+      drawArticleStatic(cacheCanvas, article, pageCacheRect, coverSequenceIndex)
+      pageBitmaps[key] = bitmap
+      bitmap
+    } catch (_: OutOfMemoryError) {
+      null
+    } catch (_: IllegalArgumentException) {
+      null
+    }
+  }
+
+  private fun clearPageCaches() {
+    pageBitmaps.values.forEach { bitmap ->
+      if (!bitmap.isRecycled) bitmap.recycle()
+    }
+    pageBitmaps.clear()
   }
 
   private fun drawAttachedCoverStamp(canvas: Canvas, rect: RectF) {
@@ -2942,13 +3048,22 @@ internal class MemorialFoldView(context: Context) : View(context) {
 
   private fun snapToNearestSpread() {
     if (articleWidth <= 0f || maxScrollX <= 0f) return
-    val target = nearestReadingSnapTarget(foldScrollX)
+    val target =
+      MemorialReadingScroll.snapTarget(
+        startScrollX = readingDragStartScrollX,
+        currentScrollX = foldScrollX,
+        pointerVelocityX = readingPointerVelocityX(),
+        minFlingVelocity = minFlingVelocity,
+        articleWidth = articleWidth,
+        maxScrollX = maxScrollX,
+        maxStartPageIndex = maxReadingStartPageIndex(),
+      )
     if (abs(target - foldScrollX) < 1f) {
       foldScrollX = target
       invalidate()
       return
     }
-    scrollReturnAnimator?.cancel()
+    cancelReadingSnap()
     val start = foldScrollX
     scrollReturnAnimator =
       ValueAnimator.ofFloat(start, target).apply {
@@ -2976,20 +3091,15 @@ internal class MemorialFoldView(context: Context) : View(context) {
       }
   }
 
-  private fun nearestReadingSnapTarget(scrollX: Float): Float {
-    if (articleWidth <= 0f || maxScrollX <= 0f) return 0f
-    val clampedScroll = scrollX.coerceIn(0f, maxScrollX)
-    return readingSnapTargets().minByOrNull { abs(it - clampedScroll) } ?: clampedScroll
+  private fun cancelReadingSnap() {
+    val animator = scrollReturnAnimator ?: return
+    scrollReturnAnimator = null
+    animator.removeAllListeners()
+    animator.cancel()
   }
 
   private fun readingSnapStep(): Float {
     return articleWidth
-  }
-
-  private fun readingSnapTargets(): List<Float> {
-    if (articleWidth <= 0f || articles.isEmpty()) return listOf(0f)
-    val maxStartPageIndex = maxReadingStartPageIndex()
-    return (0..maxStartPageIndex).map { index -> readingSnapTargetForPage(index) }
   }
 
   private fun readingSnapTargetForPage(pageIndex: Int): Float {

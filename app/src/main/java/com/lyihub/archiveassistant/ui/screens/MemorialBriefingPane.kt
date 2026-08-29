@@ -2,6 +2,7 @@ package com.lyihub.archiveassistant.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.lyihub.archiveassistant.R
 import com.lyihub.archiveassistant.domain.KnowledgeItem
 import com.lyihub.archiveassistant.ui.components.XuanPaperBackground
@@ -129,7 +131,9 @@ fun MemorialBriefingPane(
 ) {
   var activeBriefIndex by remember { mutableIntStateOf(0) }
   var showEmptyState by remember { mutableStateOf(false) }
+  var wheelReady by remember { mutableStateOf(false) }
   val briefingSamples = remember(briefingItems) { briefingSamplesFor(briefingItems) }
+  LaunchedEffect(Unit) { wheelReady = true }
   Box(
     modifier =
       modifier.fillMaxSize().background(ImperialIvory).clickable {
@@ -143,13 +147,19 @@ fun MemorialBriefingPane(
     if (showEmptyState) {
       EmptyMemorialBriefingState(modifier = Modifier.fillMaxSize())
     } else {
-      MemorialCoverWheel(
-        coverResources = MemorialCoverResources,
-        briefingSamples = briefingSamples,
-        pendingCount = pendingCount,
-        onActiveIndexChanged = { activeBriefIndex = it },
-        modifier = Modifier.fillMaxSize(),
-      )
+      if (wheelReady) {
+        MemorialCoverWheel(
+          coverResources = MemorialCoverResources,
+          briefingSamples = briefingSamples,
+          pendingCount = pendingCount,
+          onActiveIndexChanged = { index ->
+            if (activeBriefIndex != index) {
+              activeBriefIndex = index
+            }
+          },
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
       BriefingCopy(
         activeIndex = activeBriefIndex,
         samples = briefingSamples,
@@ -174,6 +184,7 @@ private fun MemorialCoverWheel(
   modifier: Modifier = Modifier,
 ) {
   var wheelRotation by remember { mutableFloatStateOf(0f) }
+  var isWheelDragging by remember { mutableStateOf(false) }
   var autoAdvanceEnabled by remember { mutableStateOf(true) }
   val stepDegrees = 360f / MemorialWheelItemCount
   val shuffledCoverResources =
@@ -206,10 +217,14 @@ private fun MemorialCoverWheel(
     animateFloatAsState(
       targetValue = wheelRotation,
       animationSpec =
-        spring(
-          dampingRatio = 0.82f,
-          stiffness = 420f,
-        ),
+        if (isWheelDragging) {
+          snap()
+        } else {
+          spring(
+            dampingRatio = 0.82f,
+            stiffness = 420f,
+          )
+        },
       label = "memorialWheelRotation",
     )
   BoxWithConstraints(
@@ -217,6 +232,7 @@ private fun MemorialCoverWheel(
       modifier.pointerInput(Unit) {
         detectDragGestures(
           onDragStart = {
+            isWheelDragging = true
             autoAdvanceEnabled = false
           },
           onDrag = { change, dragAmount ->
@@ -228,11 +244,13 @@ private fun MemorialCoverWheel(
           onDragEnd = {
             val snappedRotation = (wheelRotation / stepDegrees).roundToInt() * stepDegrees
             wheelRotation = snappedRotation
+            isWheelDragging = false
             onActiveIndexChanged(activeWheelIndex(snappedRotation, stepDegrees))
           },
           onDragCancel = {
             val snappedRotation = (wheelRotation / stepDegrees).roundToInt() * stepDegrees
             wheelRotation = snappedRotation
+            isWheelDragging = false
             onActiveIndexChanged(activeWheelIndex(snappedRotation, stepDegrees))
           },
         )
@@ -264,35 +282,23 @@ private fun MemorialCoverWheel(
           .width(pendingStampWidth)
           .height(pendingStampHeight),
     )
-    val wheelItems =
-      remember(startDegrees) {
-        val seamIndex =
-          floorMod(((-startDegrees + 45f) / stepDegrees).roundToInt(), MemorialWheelItemCount)
-        List(MemorialWheelItemCount) { index ->
-            val degrees = startDegrees + index * stepDegrees
-            WheelItemPlacement(
-              index = index,
-              drawOrder = floorMod(index - seamIndex, MemorialWheelItemCount),
-              degrees = degrees,
-              resId = shuffledCoverResources[index],
-              focus = wheelItemFocus(degrees),
-            )
-          }
-          .sortedBy { it.drawOrder }
-      }
-    wheelItems.forEach { item ->
-      key(item.index) {
+    val seamIndex =
+      floorMod(((-startDegrees + 45f) / stepDegrees).roundToInt(), MemorialWheelItemCount)
+    repeat(MemorialWheelItemCount) { index ->
+      val degrees = startDegrees + index * stepDegrees
+      val drawOrder = floorMod(index - seamIndex, MemorialWheelItemCount)
+      key(index) {
         MemorialWheelCover(
-          resId = item.resId,
-          degrees = item.degrees,
+          resId = shuffledCoverResources[index],
+          degrees = degrees,
           centerX = wheelCenterX,
           centerY = centerY,
           radius = radius,
           width = cardWidth,
-          focus = item.focus,
+          focus = wheelItemFocus(degrees),
           departmentTitle =
-            briefingSamples[floorMod(item.index, briefingSamples.size)].departmentTitle,
-          modifier = Modifier.fillMaxSize(),
+            briefingSamples[floorMod(index, briefingSamples.size)].departmentTitle,
+          modifier = Modifier.fillMaxSize().zIndex(drawOrder.toFloat()),
         )
       }
     }
@@ -342,14 +348,6 @@ private fun pendingStampLines(pendingCount: Int): List<String> {
   val normalizedCount = pendingCount.coerceAtLeast(0)
   return "待批${normalizedCount.toChineseCount()}封".map { it.toString() }
 }
-
-private data class WheelItemPlacement(
-  val index: Int,
-  val drawOrder: Int,
-  val degrees: Float,
-  val resId: Int,
-  val focus: Float,
-)
 
 private fun wheelItemFocus(degrees: Float): Float {
   val distance = angularDistanceDegrees(degrees, MemorialActiveSlotDegrees)
@@ -467,7 +465,11 @@ private fun MemorialWheelCover(
             scaleX = coverScale,
             scaleY = coverScale,
           )
-          .shadow(8.dp, RoundedCornerShape(frameCornerRadius), clip = false)
+          .shadow(
+            if (focus > 0.22f) 8.dp else 0.dp,
+            RoundedCornerShape(frameCornerRadius),
+            clip = false,
+          )
           .background(
             Color.White,
             RoundedCornerShape(frameCornerRadius),
@@ -479,18 +481,20 @@ private fun MemorialWheelCover(
           )
           .padding(frameOutset)
     ) {
-      Text(
-        text = departmentTitle,
-        style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
-        color = MemorialInk.copy(alpha = 0.82f),
-        fontWeight = FontWeight.Normal,
-        modifier =
-          Modifier.align(Alignment.TopCenter)
-            .offset(y = (-21).dp)
-            .requiredWidth(frameWidth * 3.1f)
-            .graphicsLayer { alpha = departmentLabelAlpha },
-        textAlign = TextAlign.Center,
-      )
+      if (departmentLabelAlpha > 0.01f) {
+        Text(
+          text = departmentTitle,
+          style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
+          color = MemorialInk.copy(alpha = 0.82f),
+          fontWeight = FontWeight.Normal,
+          modifier =
+            Modifier.align(Alignment.TopCenter)
+              .offset(y = (-21).dp)
+              .requiredWidth(frameWidth * 3.1f)
+              .graphicsLayer { alpha = departmentLabelAlpha },
+          textAlign = TextAlign.Center,
+        )
+      }
       Box(
         modifier =
           Modifier.fillMaxSize()
@@ -515,10 +519,12 @@ private fun MemorialWheelCover(
                 )
               )
         )
-        MemorialCoverLabel(
-          focus = focus,
-          modifier = Modifier.align(Alignment.Center),
-        )
+        if (focus > 0.28f) {
+          MemorialCoverLabel(
+            focus = focus,
+            modifier = Modifier.align(Alignment.Center),
+          )
+        }
       }
       Box(
         modifier =

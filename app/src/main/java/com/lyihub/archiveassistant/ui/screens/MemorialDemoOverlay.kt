@@ -45,6 +45,7 @@ fun MemorialDemoOverlay(
 ) {
   val foldView = remember { mutableStateOf<MemorialFoldView?>(null) }
   val dossiers = remember(items) { buildPendingDossiers(items) }
+  var attachFoldView by remember { mutableStateOf(false) }
   var visible by remember { mutableStateOf(false) }
   var closing by remember { mutableStateOf(false) }
   var pendingDismiss by remember { mutableStateOf(false) }
@@ -84,6 +85,7 @@ fun MemorialDemoOverlay(
 
   LaunchedEffect(Unit) {
     visible = true
+    attachFoldView = true
   }
   BackHandler(onBack = requestDismiss)
   MemorialImmersiveSystemUi(onDispose = { foldView.value = null })
@@ -102,6 +104,7 @@ fun MemorialDemoOverlay(
           scaleY = scale
         }
     ) {
+      if (attachFoldView) {
       AndroidView(
         factory = { context ->
           MemorialFoldView(context).apply {
@@ -121,6 +124,7 @@ fun MemorialDemoOverlay(
         },
         modifier = Modifier.fillMaxSize(),
       )
+      }
     }
   }
 }
